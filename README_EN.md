@@ -138,3 +138,46 @@ validation-summary.json Validation summary
 Offline tests cover queue rewriting for all four transfer types, different TD capacities, preservation of other bit fields, original-function arguments and return values, private Slot copies, missing symbols, and forwarding after partial installation.
 
 See [BUILDING.md](BUILDING.md) for build instructions.
+
+## Also fixes the Intel Bluetooth firmware upload on AMD
+
+On AMD platforms the Intel Bluetooth firmware upload can time out because the completion of the interrupt transfer is
+never delivered to XNU. The controller then stays in its bootloader state: `Address: NULL`, `State: Off`,
+`Chipset: BCM_4350C2`, and no `FirmwareLoaded` property in the IORegistry.
+
+Kernel log at the moment the driver gives up:
+
+```text
+IOUSBHostDevice@61500000: IOUSBHostDevice::setConfigurationGated: IntelBluetoothFirmware selected configuration 1
+...
+AppleUSBXHCIPipe: IOUSBHostPipe::abortGated: device 2 (IOUSBHostDevice@61500000) endpoint 0x81: aborting 1 requests
+```
+
+`endpoint 0x81` is the HCI event interrupt IN endpoint. The firmware download command is sent, the completion never
+arrives, and `IntelBluetoothFirmware` aborts after about six seconds.
+
+With this kext loaded (Kernel/Add, right after Lilu) the upload completes:
+
+```text
+Address: 70:08:10:B2:65:0F
+State:   On
+Chipset: THIRD_PARTY_DONGLE
+"FirmwareLoaded" = Yes
+```
+
+and the `abortGated` line disappears. `setConfigurationGated` appears twice, about 0.45 s apart, which is the device
+re-enumerating after the firmware was written.
+
+### Test environment
+
+| Item | Value |
+|---|---|
+| Laptop | ASUS TUF Gaming A15 FA507UV |
+| CPU | AMD Ryzen 7 8845HS (Hawk Point) |
+| macOS | 26.7.3 (25G342, Darwin 25.6.0) |
+| Bluetooth | Intel AX210, `8087:0032` |
+| Bluetooth stack | IntelBluetoothFirmware 2.5.3 + BlueToolFixup 2.7.3 + BTLEAdvFixup 0.9.9 |
+| XHCILagFix | 0.1.0 |
+
+Related reports: OpenIntelWireless/IntelBluetoothFirmware#505 and #513 (the `bm3_usb` claim failure and the
+`BCM_4350C2` placeholder).
