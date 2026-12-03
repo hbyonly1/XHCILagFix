@@ -140,3 +140,47 @@ validation-summary.json 验证摘要
 离线测试覆盖四类队列改写、不同 TD 容量、位域保留、原函数参数及返回值、Slot 私有副本、符号缺失和部分安装后的转发。
 
 构建方法见 [BUILDING.md](BUILDING.md)。
+
+## 也能修复 AMD 平台上的 Intel 蓝牙固件上传失败
+
+AMD 平台上，Intel 蓝牙的固件上传会因为**中断传输的完成事件没有送到 XNU** 而超时。控制器会停在 bootloader 状态：
+
+```
+Address: NULL    State: Off    Chipset: BCM_4350C2
+```
+
+IORegistry 里也**没有 `FirmwareLoaded` 属性**。
+
+驱动放弃时的内核日志：
+
+```text
+IOUSBHostDevice@61500000: IOUSBHostDevice::setConfigurationGated: IntelBluetoothFirmware selected configuration 1
+（约 6 秒后）
+AppleUSBXHCIPipe: IOUSBHostPipe::abortGated: device 2 (IOUSBHostDevice@61500000) endpoint 0x81: aborting 1 requests
+```
+
+`endpoint 0x81` 是 HCI 事件的中断 IN 端点。固件下载命令发出去了，完成事件始终没到，`IntelBluetoothFirmware` 等 6 秒后中止。
+
+装上本 kext（`Kernel/Add`，紧跟 Lilu 之后）后：
+
+```text
+Address: 70:08:10:B2:65:0F
+State:   On
+Chipset: THIRD_PARTY_DONGLE
+"FirmwareLoaded" = Yes
+```
+
+`abortGated` 消失，`setConfigurationGated` 出现两次（间隔约 0.45 秒，即固件写入后设备重新枚举）。
+
+### 测试环境
+
+| 项目 | 值 |
+|---|---|
+| 笔记本 | ASUS TUF Gaming A15 FA507UV |
+| CPU | AMD Ryzen 7 8845HS（Hawk Point） |
+| macOS | 26.7.3 (25G342, Darwin 25.6.0) |
+| 蓝牙 | Intel AX210，`8087:0032` |
+| 蓝牙驱动 | IntelBluetoothFirmware 2.5.3 + BlueToolFixup 2.7.3 + BTLEAdvFixup 0.9.9 |
+| XHCILagFix | 0.1.0 |
+
+相关报告：OpenIntelWireless/IntelBluetoothFirmware#505、#513（`bm3_usb` 认领失败与 `BCM_4350C2` 占位）。
